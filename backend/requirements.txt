@@ -1,0 +1,19 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pydantic>=2.7
+pydantic-settings>=2.3
+python-multipart>=0.0.9
+Pillow>=10.3
+defusedxml>=0.7  # PIL needs this to read DJI's XMP block (gimbal/altitude/RTK fields); silently returns None without it
+shapely>=2.0
+numpy>=1.26
+opencv-python-headless>=4.9
+scipy>=1.13  # weed_service (crop-row analysis) runs in every analysis
+
+# Optional geospatial raster support (manual import of orthomosaic/NDVI GeoTIFFs).
+# Ships its own GDAL wheel on Linux/Mac; install when raster import is needed.
+rasterio>=1.3
+
+# Point-cloud tiling from OpenDroneMap LAZ output (scripts/tile_points.py)
+laspy[lazrs]>=2.5
