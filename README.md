@@ -12,7 +12,7 @@ For each flight:
 - the **crop-health maps** NDVI, NDRE and GNDVI, for multispectral flights such as the DJI Mavic 3M;
 - the **crop-health check**: the percentage healthy, needing attention and with problems, plus a vegetation mask.
 
-The **detailed map** (OpenDroneMap) needs Docker with the NVIDIA GPU. The TnTech cluster has no Docker, so there you get the quick map only. On a machine with Docker, `--detailed` makes the detailed map as well.
+The **detailed map** (OpenDroneMap) needs Docker with the NVIDIA GPU. The TnTech cluster has no Docker, so there you get the quick map only. On a machine with Docker, `--detailed` makes the detailed map as well, plus surface and ground height maps (`orthomosaic_odm.tif`, `dsm_odm.tif`, `dtm_odm.tif`).
 
 ## What's in this folder
 
@@ -26,6 +26,108 @@ The **detailed map** (OpenDroneMap) needs Docker with the NVIDIA GPU. The TnTech
 | `.venv/`, `.cache/`, `.tools/` | Made by `setup.sh`: the Python environment and its downloads, about 10 GB |
 
 Nothing is installed outside this folder, and nothing needs sudo.
+
+## All commands
+
+Run them from inside this folder. The steps below explain each one.
+
+**Paths with spaces need double quotes:** `--photos "/media/.../Raw Data/120 ft/flight"`. Without them, the terminal splits the path into pieces and you get `Not a folder: …`. Tip: type `--photos ` and drag the folder into the terminal.
+
+**Set up, once per machine:**
+
+```bash
+./setup.sh            # finds the GPU, makes .venv, installs everything
+./setup.sh --cpu      # only on a machine with no NVIDIA GPU
+```
+
+**Make a map from a photo folder:**
+
+```bash
+./make-map.sh --photos "/path/to/flight folder" --field "Field name"
+./make-map.sh --photos "/path/folder1" "/path/folder2" --field "Field name"   # a flight split by a battery swap
+```
+
+Add any of these to the end:
+
+| Add | What it does |
+|---|---|
+| `--detailed` | also makes the detailed map. Needs Docker, so it works on a PC with Docker but not on the cluster |
+| `--name "June 3 120ft"` | names the flight (default: the first folder's name) |
+| `--crop corn` | the crop, for a new field (default: soybean) |
+| `--verbose` | prints more detail while it runs |
+
+**Work with flights you already made:**
+
+```bash
+./make-map.sh --list                        # all flights and their ids
+./make-map.sh --show <id>                   # crop-health numbers + full paths of the map files
+./make-map.sh --survey <id>                 # make the quick map again
+./make-map.sh --survey <id> --detailed      # add the detailed map, or carry on after a stop
+./make-map.sh --survey <id> --force         # it says the flight is being processed, but nothing is running
+./make-map.sh --help                        # every option
+```
+
+**Settings for one run** (put them in front of the command):
+
+```bash
+AGROTWIN_ODM_MIN_PHOTOS=5 ./make-map.sh --survey <id> --detailed       # detailed map with fewer than 20 colour photos
+AGROTWIN_ODM_TIMEOUT_HOURS=24 ./make-map.sh --survey <id> --detailed   # let the detailed map run longer than 12 h
+```
+
+**Look at a map on your own Linux PC:**
+
+```bash
+xdg-open data/surveys/<id>/outputs/orthomosaic_quick.tif
+```
+
+QGIS is best for the `.tif` maps, because it shows them in the right place on the earth.
+
+**Make a small test folder** (the first 30 shots of a flight, each with its band files):
+
+```bash
+cd "<folder that holds the flight>"
+mkdir test30
+ls <flight folder> | grep '_D\.JPG$' | head -30 | sed 's/_D\.JPG$//' | while read p; do cp <flight folder>/"$p"_* test30/; done
+```
+
+**On the cluster:**
+
+```bash
+# copy to the cluster (run on your PC)
+scp -r backend-only <you>@<cluster address>:<your folder on /work>/
+scp -r "<flight folder>" <you>@<cluster address>:<your folder on /work>/photos/
+
+# get a GPU, from a normal terminal
+srun -p gpu-interactive --gres=gpu:1 -c 16 --mem=64G -t 4:00:00 --pty bash
+
+# get a GPU, from the VS Code terminal opened by Open OnDemand
+bash -c 'for v in $(compgen -e SLURM_); do unset "$v"; done; exec srun -p gpu-interactive --gres=gpu:1 -c 16 --mem=64G -t 4:00:00 --pty bash'
+
+# then the same as anywhere else
+cd <your folder on /work>/backend-only
+./setup.sh
+./make-map.sh --photos <your folder on /work>/photos/<flight folder> --field "Ditty Road"
+
+# copy a result back (run on your PC)
+scp <you>@<cluster address>:<path printed by --show> .
+
+# flights longer than 4 hours: a batch job (map-job.sh, see "Big flights" below)
+sbatch map-job.sh                     # start it; you can log out
+squeue -u $USER                       # is it running?
+tail -f make-map-<job number>.log     # watch it
+```
+
+**The API, for Postman** (section 6 has the details):
+
+```bash
+cd backend
+../.venv/bin/python -m scripts.create_user --email you@example.com --role admin --password 'choose-a-password'   # once
+../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Then sign in with `POST http://localhost:8000/api/auth/login`, and send the token as `Authorization: Bearer <token>`.
+
+**Stopping:** Ctrl+C stops a run at any time. `./make-map.sh --survey <id> --detailed` carries on from where it stopped.
 
 ## 1. Put the folder and the photos on the machine
 
@@ -189,6 +291,11 @@ Then:
 | `These photos are already flight …` | That flight exists. `--show <id>` shows its files; `--survey <id>` makes its map again |
 | `… is marked as being processed right now` | An earlier run was stopped, for example when the job ran out of time. Use `./make-map.sh --survey <id> --force` |
 | `None of these photos has a GPS position` | Use the original files from the drone's memory card. Copies from phones or chat apps often lose the GPS |
+| `Not a folder: …` with the path cut into pieces | The path has spaces. Put it in double quotes |
+| `No map files yet.` after `COMPLETED` | The folder has fewer than 3 shots, so no map could be made. Use a folder with more photos. The crop-health numbers from such a run mean nothing |
+| `… too few for a detailed map` | The detailed map needs at least 20 colour photos (`_D.JPG`). For a test: `AGROTWIN_ODM_MIN_PHOTOS=5 ./make-map.sh --survey <id> --detailed` |
+| The GPU shows 0 % during the detailed map | Normal. OpenDroneMap uses the GPU only to find features in the photos and for the depth maps; every other step runs on the CPU |
+| `setup.sh`: `Operation not permitted: 'lib' -> …/.venv/lib64` | The folder is on a USB or exFAT drive, which can't hold the links a Python environment needs. Delete `.venv`, copy the folder to your home folder (`cp -r backend-only ~/`) and run `./setup.sh` there. The photos can stay on the USB drive |
 | `FAILED …` followed by a long error | Send the whole message to whoever maintains AgroTwin |
 
 **Other things to know:**
